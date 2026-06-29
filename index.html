@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Kano Malaria Intervention Policy Dashboard</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <header class="hero">
+    <div>
+      <p class="eyebrow">Kano State malaria intervention mix model</p>
+      <h1>Policy Scenario Dashboard</h1>
+      <p class="subtitle">
+        Move intervention coverage from 0–100% and immediately see projected cases,
+        cases averted, cost, and the model flow diagram for decision makers.
+      </p>
+    </div>
+
+    <div class="hero-actions">
+      <button id="printBtn" class="secondary">Print / Save PDF</button>
+      <button id="downloadScenarioBtn" class="primary">Download scenario CSV</button>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="control-panel">
+      <section class="panel-card">
+        <div class="section-title">
+          <span>Scenario controls</span>
+          <small>0–100% coverage</small>
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-header">
+            <label for="llinSlider">LLIN / ITN coverage</label>
+            <output id="llinValue">63%</output>
+          </div>
+          <input id="llinSlider" type="range" min="0" max="100" value="63" step="1" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-header">
+            <label for="irsSlider">Indoor residual spraying</label>
+            <output id="irsValue">0%</output>
+          </div>
+          <input id="irsSlider" type="range" min="0" max="100" value="0" step="1" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-header">
+            <label for="larvicideSlider">Larviciding</label>
+            <output id="larvicideValue">0%</output>
+          </div>
+          <input id="larvicideSlider" type="range" min="0" max="100" value="0" step="1" />
+        </div>
+
+        <div class="slider-row">
+          <div class="slider-header">
+            <label for="emsSlider">Environmental management</label>
+            <output id="emsValue">0%</output>
+          </div>
+          <input id="emsSlider" type="range" min="0" max="100" value="0" step="1" />
+        </div>
+
+        <p id="coverageWarning" class="warning" hidden>
+          Larviciding + environmental management exceeds 100%; source reduction is capped at 100%.
+        </p>
+
+        <div class="button-grid">
+          <button class="preset" data-preset="baseline">Baseline</button>
+          <button class="preset" data-preset="moderate">Moderate mix</button>
+          <button class="preset" data-preset="high">High mix</button>
+          <button class="preset" data-preset="max">100% scenario</button>
+        </div>
+
+        <button id="addCompareBtn" class="wide primary">Add current scenario to comparison</button>
+        <button id="clearCompareBtn" class="wide ghost">Clear comparison</button>
+      </section>
+
+      <section class="panel-card compact">
+        <div class="section-title">
+          <span>Cost assumptions</span>
+          <small>USD/person</small>
+        </div>
+
+        <label class="cost-input">
+          LLIN
+          <input id="costLLIN" type="number" value="0" min="0" step="0.01" />
+        </label>
+
+        <label class="cost-input">
+          IRS
+          <input id="costIRS" type="number" value="8.26" min="0" step="0.01" />
+        </label>
+
+        <label class="cost-input">
+          Larviciding
+          <input id="costL" type="number" value="1.07" min="0" step="0.01" />
+        </label>
+
+        <label class="cost-input">
+          Environmental management
+          <input id="costEMS" type="number" value="0" min="0" step="0.01" />
+        </label>
+
+        <p class="note">
+          You can update these costs when you have final programme unit-cost assumptions.
+        </p>
+      </section>
+    </aside>
+
+    <section class="dashboard-content">
+      <section class="kpi-grid">
+        <article class="kpi-card">
+          <span>Two-year projected cases</span>
+          <strong id="casesKpi">—</strong>
+          <small id="casesChange">Compared with baseline</small>
+        </article>
+
+        <article class="kpi-card">
+          <span>Cases averted</span>
+          <strong id="avertedKpi">—</strong>
+          <small id="reductionKpi">—</small>
+        </article>
+
+        <article class="kpi-card">
+          <span>Total programme cost</span>
+          <strong id="costKpi">—</strong>
+          <small>Using editable unit costs</small>
+        </article>
+
+        <article class="kpi-card">
+          <span>Cost per case averted</span>
+          <strong id="cpaKpi">—</strong>
+          <small>Lower is more cost-effective</small>
+        </article>
+      </section>
+
+      <section class="insight-card">
+        <div class="section-title">
+          <span>Policy interpretation</span>
+          <small id="scenarioLabel">Current scenario</small>
+        </div>
+        <p id="policyInsight">Move the sliders to compare options.</p>
+      </section>
+
+      <section class="chart-grid">
+        <article class="chart-card wide-chart">
+          <div class="section-title">
+            <span>Monthly malaria incidence projection</span>
+            <small>baseline vs selected scenario</small>
+          </div>
+          <canvas id="incidenceChart" height="280"></canvas>
+        </article>
+
+        <article class="chart-card">
+          <div class="section-title">
+            <span>Cases averted by scenario</span>
+            <small>two-year prediction period</small>
+          </div>
+          <canvas id="casesChart" height="280"></canvas>
+        </article>
+
+        <article class="chart-card">
+          <div class="section-title">
+            <span>Coverage mix</span>
+            <small>selected scenario</small>
+          </div>
+          <canvas id="coverageChart" height="280"></canvas>
+        </article>
+
+        <article class="chart-card wide-chart">
+          <div class="section-title">
+            <span>Cost-effectiveness comparison</span>
+            <small>saved scenarios plus current scenario</small>
+          </div>
+          <canvas id="costEffectChart" height="300"></canvas>
+        </article>
+      </section>
+
+      <section class="model-flow-card">
+        <div class="section-title">
+          <span>Model structure diagram</span>
+          <small>SEIR human – SEI vector model</small>
+        </div>
+
+        <div class="flow-wrap">
+          <svg viewBox="0 0 1040 360" class="flow-diagram">
+            <defs>
+              <marker id="arrow" markerWidth="10" markerHeight="10" refX="9" refY="3" orient="auto">
+                <path d="M0,0 L0,6 L9,3 z"></path>
+              </marker>
+            </defs>
+
+            <text x="35" y="35" class="flow-title">Human population</text>
+
+            <rect x="30" y="55" width="120" height="68" rx="14" class="node" />
+            <text x="90" y="95" text-anchor="middle">Sh</text>
+
+            <rect x="200" y="55" width="120" height="68" rx="14" class="node protected" />
+            <text x="260" y="87" text-anchor="middle">P_SMC</text>
+            <text x="260" y="106" text-anchor="middle" class="tiny">protected</text>
+
+            <rect x="370" y="55" width="120" height="68" rx="14" class="node" />
+            <text x="430" y="95" text-anchor="middle">Eh</text>
+
+            <rect x="540" y="55" width="120" height="68" rx="14" class="node infectious" />
+            <text x="600" y="95" text-anchor="middle">Ih</text>
+
+            <rect x="710" y="55" width="120" height="68" rx="14" class="node" />
+            <text x="770" y="95" text-anchor="middle">Rh</text>
+
+            <line x1="150" y1="89" x2="196" y2="89" class="arrow" />
+            <text x="173" y="78" text-anchor="middle" class="tiny">SMC</text>
+
+            <line x1="320" y1="89" x2="366" y2="89" class="arrow muted" />
+            <text x="343" y="78" text-anchor="middle" class="tiny">waning</text>
+
+            <path d="M150 72 C220 25 300 25 370 72" class="arrow" fill="none" />
+            <text x="260" y="35" text-anchor="middle" class="tiny">infection pressure</text>
+
+            <line x1="490" y1="89" x2="536" y2="89" class="arrow" />
+            <text x="513" y="78" text-anchor="middle" class="tiny">incubation</text>
+
+            <line x1="660" y1="89" x2="706" y2="89" class="arrow" />
+            <text x="683" y="78" text-anchor="middle" class="tiny">recovery</text>
+
+            <path d="M770 123 C760 185 610 190 430 123" class="arrow muted" fill="none" />
+            <text x="595" y="178" text-anchor="middle" class="tiny">loss of immunity</text>
+
+            <text x="35" y="225" class="flow-title">Mosquito/vector population</text>
+
+            <rect x="200" y="245" width="120" height="68" rx="14" class="node vector" />
+            <text x="260" y="285" text-anchor="middle">Sm</text>
+
+            <rect x="430" y="245" width="120" height="68" rx="14" class="node vector" />
+            <text x="490" y="285" text-anchor="middle">Em</text>
+
+            <rect x="660" y="245" width="120" height="68" rx="14" class="node infectious" />
+            <text x="720" y="285" text-anchor="middle">Im</text>
+
+            <line x1="320" y1="279" x2="426" y2="279" class="arrow" />
+            <text x="373" y="264" text-anchor="middle" class="tiny">infection from Ih</text>
+
+            <line x1="550" y1="279" x2="656" y2="279" class="arrow" />
+            <text x="603" y="264" text-anchor="middle" class="tiny">incubation</text>
+
+            <path d="M720 245 C700 155 520 150 432 123" class="arrow interaction" fill="none" />
+            <text x="585" y="145" text-anchor="middle" class="tiny">human infection from Im</text>
+
+            <path d="M600 123 C575 185 430 215 320 245" class="arrow interaction" fill="none" />
+            <text x="464" y="210" text-anchor="middle" class="tiny">mosquito infection from Ih</text>
+
+            <rect x="860" y="55" width="150" height="258" rx="18" class="intervention-box" />
+            <text x="935" y="88" text-anchor="middle" class="flow-title">Interventions</text>
+            <text x="880" y="128" class="intervention-text">LLIN: reduces biting</text>
+            <text x="880" y="160" class="intervention-text">IRS: increases vector death</text>
+            <text x="880" y="192" class="intervention-text">Larviciding: reduces births</text>
+            <text x="880" y="224" class="intervention-text">EMS: source management</text>
+            <text x="880" y="256" class="intervention-text">SMC: protected children</text>
+          </svg>
+        </div>
+      </section>
+
+      <section class="gallery-card">
+        <div class="section-title">
+          <span>Existing project figures</span>
+          <small>from outputs/figures</small>
+        </div>
+
+        <div class="figure-gallery">
+          <figure>
+            <img src="../outputs/figures/Kano_cases_averted_barplot.png" alt="Kano cases averted bar plot" />
+            <figcaption>Cases averted by predefined scenario</figcaption>
+          </figure>
+
+          <figure>
+            <img src="../outputs/figures/Kano_cost_and_cases_averted_plot.png" alt="Kano cost and cases averted plot" />
+            <figcaption>Cost and cases averted</figcaption>
+          </figure>
+
+          <figure>
+            <img src="../outputs/figures/06_prediction_dates.png" alt="Prediction incidence plot" />
+            <figcaption>Model prediction over time</figcaption>
+          </figure>
+
+          <figure>
+            <img src="../outputs/figures/nigeria_malaria_percent_map.png" alt="Nigeria malaria percent map" />
+            <figcaption>Nigeria malaria percentage map</figcaption>
+          </figure>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <p>
+      Dashboard calculations use fitted Kano model parameters from the project. Results are for policy exploration and should be updated when final costs, efficacy values, or intervention assumptions change.
+    </p>
+  </footer>
+
+  <script src="JS/scripts.js"></script>
+</body>
+</html>

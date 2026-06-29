@@ -1,0 +1,34 @@
+
+
+library(sf)
+library(readxl)
+library(dplyr)
+library(tmap)
+
+kano <- st_read("C:/Users/ObiCharles/Documents/shp2/state LGA/Kano.shp")
+kano_data <- read_excel("Kano Data.xlsx")
+
+# IMPORTANT: join by a common key (edit by your real column names)
+# Example: by = c("LGA" = "LGA")
+mal_Incidence <- inner_join(kano, kano_data, by = "LGA")
+
+tm_shape(mal_Incidence) +
+  tm_polygons(
+    col = "Prevalence",
+    fill.scale = tm_scale_intervals(
+      breaks = c(0, 10, 50, 250, Inf),
+      labels = c("0 - 10 (Low)", "10 - 50 (Moderate)", "50 - 250 (High)", ">250 (Very high)")
+    ),
+    fill.palette = "YlOrRd"   # choose any valid palette name
+  ) +
+  tm_borders(lwd = 1.0) +
+  tm_text("LGA", size = 0.6, col = "blue") +
+  tm_title("Malaria Prevalence per 1000 population in Kano State", position = "left") +
+  tm_layout(legend.outside = TRUE) +
+  tm_view(projection = 4326)
+
+library(sf)
+
+mal_Incidence_4326 <- st_transform(mal_Incidence, 4326)
+st_write(mal_Incidence_4326, "data/kano_lgas_prevalence.geojson", delete_dsn = TRUE)
+

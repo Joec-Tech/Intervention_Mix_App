@@ -1,0 +1,663 @@
+pacman::p_load(openxlsx, 
+               deSolve, 
+               ggplot2, 
+               gridExtra)
+
+data <- read.xlsx("Kano Data_Int.xlsx")
+children <- data$Children.Under.Five
+adult <- data$Adult.above.five
+times <- data$Time # Replace with actual time data if available
+
+# Plot the data
+plot(times, adult, type = "o", lwd = 2,cex = 0.6, col = "blue", ylim = range(c(adult, children)),
+     xlab = "Time (months)", ylab = "Population",
+     main = "Malaria Incidence for Kano State")
+lines(times, children, col = "red", type = "o", lwd = 2, cex = 0.6)
+legend("topright", legend = c("Adult Population", "Children Population"),
+       col = c("blue", "red"), lty = 1, cex = 0.8)
+#--------------------------- No vaccine ----------------------------
+kano_vaccine_model <- function(t, state, parameters) {
+  with(as.list(c(state, parameters)), {
+    Nc <- Sc + V1 + V2 + Ec + Ic + Rc
+    Na <- Sa + Ea + ISa + IAa + Ra
+    Nh <- Nc + Na
+    # Differential equations
+    dSc <- Lambda_c + omega_c * Rc - (1 - nu1) * a * b * (Iv / Nh) * Sc - (nu1 + mu + phi) * Sc
+    dV1 <- nu1 * Sc - a * b * (1 - theta1) * (Iv / Nh) * V1 - (mu + phi + nu2) * V1
+    dV2 <- nu2 * V1 - a * b * (1 - theta2) * (Iv / Nh) * V2 - (mu + phi) * V2
+    dEc <- a * b * (Iv / Nh) * Sc + a * b * (1 - theta1) * (Iv / Nh) * V1 + a * b * (1 - theta2) * (Iv / Nh) * V2 - (sigma_c + mu + phi) * Ec
+    dIc <- sigma_c * Ec - (gamma_c + delta_c + mu + phi) * Ic
+    dRc <- gamma_c * Ic - (omega_c + mu + phi) * Rc
+    
+    dSa <- phi * Sc + omega_a * Ra - a * b * (Iv / Nh) * Sa - mu * Sa
+    dEa <- phi * Ec + a * b * (Iv / Nh) * Sa - (sigma_a + mu) * Ea
+    dISa <- phi * Ic + p * sigma_a * Ea - (r * gamma_a + mu + (1 - r) * alpha_a) * ISa
+    dIAa <- (1 - p) * sigma_a * Ea + (1 - r) * alpha_a * ISa - (xi_a + mu) * IAa
+    dRa <- phi * Rc + xi_a * IAa + r * gamma_a * ISa - (omega_a + mu) * Ra
+    
+    dSv <- Lambda_v - a * c * ((Ic + ISa + q * IAa) / Nh) * Sv - mu_v * Sv
+    dEv <- a * c * ((Ic + ISa + q * IAa) / Nh) * Sv - (sigma_v + mu_v) * Ev
+    dIv <- sigma_v * Ev - mu_v * Iv
+    
+    # Return the rates of change
+    list(c(dSc, dV1, dV2, dEc, dIc, dRc, dSa, dEa, dISa, dIAa, dRa, dSv, dEv, dIv))
+  })
+}
+
+# Parameters
+parameters <- c(
+  Lambda_c = 39700,
+  Lambda_v = 1250000,
+  omega_c = 0.081,
+  nu1 = 0,
+  nu2 = 0,
+  phi = 0.00549,
+  theta1 = 0,
+  theta2 = 0,
+  mu = 0.0015,
+  a = 15,
+  b = 0.022,
+  c = 0.48,  
+  gamma_c = 0.042,
+  sigma_c = 6.09,
+  delta_c = 0.01,
+  omega_a = 0.081,
+  sigma_a = 2.1,
+  p = 0.637,
+  r = 0.4,
+  gamma_a = 0.3,
+  alpha_a = 0.1,
+  xi_a = 0.06,
+  q = 0.68,
+  sigma_v = 0.02,
+  mu_v = 1.5
+)
+
+# Initial state values
+initial_state <- c(
+  Sc = 1000,
+  V1 = 500,
+  V2 = 300,
+  Ec = 200,
+  Ic = 50,
+  Rc = 100,
+  Sa = 1200,
+  Ea = 400,
+  ISa = 60,
+  IAa = 30,
+  Ra = 150,
+  Sv = 5000,
+  Ev = 1000,
+  Iv = 200
+)
+
+
+# Solve the system of differential equations
+output <- ode(initial_state,times,kano_vaccine_model,parameters)
+
+# Convert output to a data frame
+output_df <- as.data.frame(output)
+# Create plots for children, adults, and mosquitoes
+plot_children <- ggplot(data = output_df, aes(x = time)) +
+  geom_line(aes(y = Sc, color = "Susceptible Children (Sc)")) +
+  geom_line(aes(y = V1, color = "Vaccine 1 (V1)")) +
+  geom_line(aes(y = V2, color = "Vaccine 2 (V2)")) +
+  geom_line(aes(y = Ec, color = "Exposed Children (Ec)")) +
+  geom_line(aes(y = Ic, color = "Infectious Children (Ic)")) +
+  geom_line(aes(y = Rc, color = "Recovered Children (Rc)")) +
+  labs(title = "Children Compartments Over Time",
+       x = "Time (days)",
+       y = "Population",
+       color = "Compartments") +
+  theme_minimal()
+
+plot_adults <- ggplot(data = output_df, aes(x = time)) +
+  geom_line(aes(y = Sa, color = "Susceptible Adults (Sa)")) +
+  geom_line(aes(y = Ea, color = "Exposed Adults (Ea)")) +
+  geom_line(aes(y = ISa, color = "Infectious Susceptible Adults (ISa)")) +
+  geom_line(aes(y = IAa, color = "Infectious Adults (IAa)")) +
+  geom_line(aes(y = Ra, color = "Recovered Adults (Ra)")) +
+  labs(title = "Adults Compartments Over Time",
+       x = "Time (days)",
+       y = "Population",
+       color = "Compartments") +
+  theme_minimal()
+
+plot_mosquitoes <- ggplot(data = output_df, aes(x = time)) +
+  geom_line(aes(y = Sv, color = "Susceptible Vectors (Sv)")) +
+  geom_line(aes(y = Ev, color = "Exposed Vectors (Ev)")) +
+  geom_line(aes(y = Iv, color = "Infectious Vectors (Iv)")) +
+  labs(title = "Mosquito Compartments Over Time",
+       x = "Time (days)",
+       y = "Population",
+       color = "Compartments") +
+  theme_minimal()
+
+# Arrange the plots in a grid
+grid.arrange(plot_children)
+grid.arrange(plot_adults)
+grid.arrange(plot_mosquitoes)
+
+
+Infected_no_vaccine = output_df$Ic
+
+#------------------------------ Low Coverage---------------------------------------
+
+kano_vaccine_model1 <- function(t, state, parameters) {
+  with(as.list(c(state, parameters)), {
+    Nc <- Sc + V1 + V2 + Ec + Ic + Rc
+    Na <- Sa + Ea + ISa + IAa + Ra
+    Nh <- Nc + Na
+    # Differential equations
+    dSc <- Lambda_c + omega_c * Rc - (1 - nu1) * a * b * (Iv / Nh) * Sc - (nu1 + mu + phi) * Sc
+    dV1 <- nu1 * Sc - a * b * (1 - theta1) * (Iv / Nh) * V1 - (mu + phi + nu2) * V1
+    dV2 <- nu2 * V1 - a * b * (1 - theta2) * (Iv / Nh) * V2 - (mu + phi) * V2
+    dEc <- a * b * (Iv / Nh) * Sc + a * b * (1 - theta1) * (Iv / Nh) * V1 + a * b * (1 - theta2) * (Iv / Nh) * V2 - (sigma_c + mu + phi) * Ec
+    dIc <- sigma_c * Ec - (gamma_c + delta_c + mu + phi) * Ic
+    dRc <- gamma_c * Ic - (omega_c + mu + phi) * Rc
+    
+    dSa <- phi * Sc + omega_a * Ra - a * b * (Iv / Nh) * Sa - mu * Sa
+    dEa <- phi * Ec + a * b * (Iv / Nh) * Sa - (sigma_a + mu) * Ea
+    dISa <- phi * Ic + p * sigma_a * Ea - (r * gamma_a + mu + (1 - r) * alpha_a) * ISa
+    dIAa <- (1 - p) * sigma_a * Ea + (1 - r) * alpha_a * ISa - (xi_a + mu) * IAa
+    dRa <- phi * Rc + xi_a * IAa + r * gamma_a * ISa - (omega_a + mu) * Ra
+    
+    dSv <- Lambda_v - a * c * ((Ic + ISa + q * IAa) / Nh) * Sv - mu_v * Sv
+    dEv <- a * c * ((Ic + ISa + q * IAa) / Nh) * Sv - (sigma_v + mu_v) * Ev
+    dIv <- sigma_v * Ev - mu_v * Iv
+    
+    # Calculate the cumulative cost
+    dTotalCost <- (nu1 * cost_per_child * Sc) + (nu2 * cost_per_child * V1)
+    
+    # Return the rates of change
+    list(c(dSc, dV1, dV2, dEc, dIc, dRc, dSa, dEa, dISa, dIAa, dRa, dSv, dEv, dIv, dTotalCost))
+  })
+}
+
+# Parameters
+parameters <- c(
+  
+  Lambda_c = 39700,
+  Lambda_v = 1250000,
+  omega_c = 0.081,
+  nu1 = 0.01,
+  nu2 = 0.1,
+  phi = 0.00549,
+  theta1 = 0.65,
+  theta2 = 0.75,
+  mu = 0.0015,
+  a = 15,
+  b = 0.022,
+  c = 0.48,  
+  gamma_c = 0.042,
+  sigma_c = 6.09,
+  delta_c = 0.01,
+  omega_a = 0.081,
+  sigma_a = 2.1,
+  p = 0.637,
+  r = 0.4,
+  gamma_a = 0.3,
+  alpha_a = 0.1,
+  xi_a = 0.06,
+  q = 0.68,
+  sigma_v = 0.02,
+  mu_v = 1.5,
+  cost_per_child = 10  # Cost per child (in dollars)
+)
+
+# Initial state values
+initial_state <- c(
+  Sc = 1000,
+  V1 = 500,
+  V2 = 300,
+  Ec = 200,
+  Ic = 50,
+  Rc = 100,
+  Sa = 1200,
+  Ea = 400,
+  ISa = 60,
+  IAa = 30,
+  Ra = 150,
+  Sv = 5000,
+  Ev = 1000,
+  Iv = 200,
+  TotalCost = 0  # Initial total cost
+)
+
+
+# Solve the system of differential equations
+output1 <- ode(initial_state,times,kano_vaccine_model1,parameters)
+
+# Convert output to a data frame
+output_df1 <- as.data.frame(output1)
+# Create plots for children, adults, and mosquitoes
+plot_children <- ggplot(data = output_df1, aes(x = time)) +
+  geom_line(aes(y = Sc, color = "Susceptible Children (Sc)")) +
+  geom_line(aes(y = V1, color = "Vaccine 1 (V1)")) +
+  geom_line(aes(y = V2, color = "Vaccine 2 (V2)")) +
+  geom_line(aes(y = Ec, color = "Exposed Children (Ec)")) +
+  geom_line(aes(y = Ic, color = "Infectious Children (Ic)")) +
+  geom_line(aes(y = Rc, color = "Recovered Children (Rc)")) +
+  labs(title = "Children Compartments Over Time",
+       x = "Time (days)",
+       y = "Population",
+       color = "Compartments") +
+  theme_minimal()
+
+plot_adults <- ggplot(data = output_df1, aes(x = time)) +
+  geom_line(aes(y = Sa, color = "Susceptible Adults (Sa)")) +
+  geom_line(aes(y = Ea, color = "Exposed Adults (Ea)")) +
+  geom_line(aes(y = ISa, color = "Infectious Susceptible Adults (ISa)")) +
+  geom_line(aes(y = IAa, color = "Infectious Adults (IAa)")) +
+  geom_line(aes(y = Ra, color = "Recovered Adults (Ra)")) +
+  labs(title = "Adults Compartments Over Time",
+       x = "Time (days)",
+       y = "Population",
+       color = "Compartments") +
+  theme_minimal()
+
+plot_mosquitoes <- ggplot(data = output_df1, aes(x = time)) +
+  geom_line(aes(y = Sv, color = "Susceptible Vectors (Sv)")) +
+  geom_line(aes(y = Ev, color = "Exposed Vectors (Ev)")) +
+  geom_line(aes(y = Iv, color = "Infectious Vectors (Iv)")) +
+  labs(title = "Mosquito Compartments Over Time",
+       x = "Time (days)",
+       y = "Population",
+       color = "Compartments") +
+  theme_minimal()
+
+# Arrange the plots in a grid
+grid.arrange(plot_children)
+grid.arrange(plot_adults)
+grid.arrange(plot_mosquitoes)
+
+
+Infected_low_vaccine_cov = output_df1$Ic
+# Calculate total costs for scenario 1
+compute_total_cost <- function(df) {
+  final_cost <- tail(df$TotalCost, n = 1)  # Get the last value in the cumulative cost column
+  return(final_cost)
+}
+
+# Assuming 'results' is a list of data frames for different scenarios
+results <- list(scenario1 = output_df1) # Example for illustration
+total_costs <- sapply(results, compute_total_cost)
+
+# Print total costs for each scenario
+cat("Total costs over time period:\n")
+cat("Scenario 1 (Low Coverage): $", total_costs["scenario1"], "\n")
+
+
+#------------------------------ Moderate Coverage---------------------------------------
+
+kano_vaccine_model2 <- function(t, state, parameters) {
+  with(as.list(c(state, parameters)), {
+    Nc <- Sc + V1 + V2 + Ec + Ic + Rc
+    Na <- Sa + Ea + ISa + IAa + Ra
+    Nh <- Nc + Na
+    # Differential equations
+    dSc <- Lambda_c + omega_c * Rc - (1 - nu1) * a * b * (Iv / Nh) * Sc - (nu1 + mu + phi) * Sc
+    dV1 <- nu1 * Sc - a * b * (1 - theta1) * (Iv / Nh) * V1 - (mu + phi + nu2) * V1
+    dV2 <- nu2 * V1 - a * b * (1 - theta2) * (Iv / Nh) * V2 - (mu + phi) * V2
+    dEc <- a * b * (Iv / Nh) * Sc + a * b * (1 - theta1) * (Iv / Nh) * V1 + a * b * (1 - theta2) * (Iv / Nh) * V2 - (sigma_c + mu + phi) * Ec
+    dIc <- sigma_c * Ec - (gamma_c + delta_c + mu + phi) * Ic
+    dRc <- gamma_c * Ic - (omega_c + mu + phi) * Rc
+    
+    dSa <- phi * Sc + omega_a * Ra - a * b * (Iv / Nh) * Sa - mu * Sa
+    dEa <- phi * Ec + a * b * (Iv / Nh) * Sa - (sigma_a + mu) * Ea
+    dISa <- phi * Ic + p * sigma_a * Ea - (r * gamma_a + mu + (1 - r) * alpha_a) * ISa
+    dIAa <- (1 - p) * sigma_a * Ea + (1 - r) * alpha_a * ISa - (xi_a + mu) * IAa
+    dRa <- phi * Rc + xi_a * IAa + r * gamma_a * ISa - (omega_a + mu) * Ra
+    
+    dSv <- Lambda_v - a * c * ((Ic + ISa + q * IAa) / Nh) * Sv - mu_v * Sv
+    dEv <- a * c * ((Ic + ISa + q * IAa) / Nh) * Sv - (sigma_v + mu_v) * Ev
+    dIv <- sigma_v * Ev - mu_v * Iv
+    
+    # Calculate the cumulative cost
+    dTotalCost <- (nu1 * cost_per_child * Sc) + (nu2 * cost_per_child * V1)
+    
+    # Return the rates of change
+    list(c(dSc, dV1, dV2, dEc, dIc, dRc, dSa, dEa, dISa, dIAa, dRa, dSv, dEv, dIv, dTotalCost))
+  })
+}
+
+# Parameters
+parameters <- c(
+  
+  Lambda_c = 39700,
+  Lambda_v = 1250000,
+  omega_c = 0.081,
+  nu1 = 0.1,
+  nu2 = 0.3,
+  phi = 0.00549,
+  theta1 = 0.65,
+  theta2 = 0.75,
+  mu = 0.0015,
+  a = 15,
+  b = 0.022,
+  c = 0.48,  
+  gamma_c = 0.042,
+  sigma_c = 6.09,
+  delta_c = 0.01,
+  omega_a = 0.081,
+  sigma_a = 2.1,
+  p = 0.637,
+  r = 0.4,
+  gamma_a = 0.3,
+  alpha_a = 0.1,
+  xi_a = 0.06,
+  q = 0.68,
+  sigma_v = 0.02,
+  mu_v = 1.5,
+  cost_per_child = 10  # Cost per child (in dollars)
+)
+
+# Initial state values
+initial_state <- c(
+  Sc = 1000,
+  V1 = 500,
+  V2 = 300,
+  Ec = 200,
+  Ic = 50,
+  Rc = 100,
+  Sa = 1200,
+  Ea = 400,
+  ISa = 60,
+  IAa = 30,
+  Ra = 150,
+  Sv = 5000,
+  Ev = 1000,
+  Iv = 200,
+  TotalCost = 0  # Initial total cost
+)
+
+
+# Solve the system of differential equations
+output2 <- ode(initial_state,times,kano_vaccine_model2,parameters)
+
+# Convert output to a data frame
+output_df2 <- as.data.frame(output2)
+
+
+# Create plots for children, adults, and mosquitoes
+plot_children <- ggplot(data = output_df2, aes(x = time)) +
+  geom_line(aes(y = Sc, color = "Susceptible Children (Sc)")) +
+  geom_line(aes(y = V1, color = "Vaccine 1 (V1)")) +
+  geom_line(aes(y = V2, color = "Vaccine 2 (V2)")) +
+  geom_line(aes(y = Ec, color = "Exposed Children (Ec)")) +
+  geom_line(aes(y = Ic, color = "Infectious Children (Ic)")) +
+  geom_line(aes(y = Rc, color = "Recovered Children (Rc)")) +
+  labs(title = "Children Compartments Over Time",
+       x = "Time (days)",
+       y = "Population",
+       color = "Compartments") +
+  theme_minimal()
+
+
+plot_adults <- ggplot(data = output_df2, aes(x = time)) +
+  geom_line(aes(y = Sa, color = "Susceptible Adults (Sa)")) +
+  geom_line(aes(y = Ea, color = "Exposed Adults (Ea)")) +
+  geom_line(aes(y = ISa, color = "Infectious Susceptible Adults (ISa)")) +
+  geom_line(aes(y = IAa, color = "Infectious Adults (IAa)")) +
+  geom_line(aes(y = Ra, color = "Recovered Adults (Ra)")) +
+  labs(title = "Adults Compartments Over Time",
+       x = "Time (days)",
+       y = "Population",
+       color = "Compartments") +
+  theme_minimal()
+
+
+plot_mosquitoes <- ggplot(data = output_df2, aes(x = time)) +
+  geom_line(aes(y = Sv, color = "Susceptible Vectors (Sv)")) +
+  geom_line(aes(y = Ev, color = "Exposed Vectors (Ev)")) +
+  geom_line(aes(y = Iv, color = "Infectious Vectors (Iv)")) +
+  labs(title = "Mosquito Compartments Over Time",
+       x = "Time (days)",
+       y = "Population",
+       color = "Compartments") +
+  theme_minimal()
+
+# Arrange the plots in a grid
+grid.arrange(plot_children)
+grid.arrange(plot_adults)
+grid.arrange(plot_mosquitoes)
+
+
+
+Infected_moderate_vaccine_cov = output_df2$Ic
+# Calculate total costs for scenario 1
+compute_total_cost2 <- function(df) {
+  final_cost2 <- tail(df$TotalCost2, n = 1)  # Get the last value in the cumulative cost column
+  return(final_cost2)
+}
+
+# Assuming 'results' is a list of data frames for different scenarios
+results2 <- list(scenario2 = output_df2) # Example for illustration
+total_costs2 <- sapply(results2, compute_total_cost2)
+
+# Print total costs for each scenario
+cat("Total costs over time period:\n")
+cat("Scenario 1 (Low Coverage): $", total_costs["scenario1"], "\n")
+
+#------------------------------ High Coverage---------------------------------------
+
+kano_vaccine_model3 <- function(t, state, parameters) {
+  with(as.list(c(state, parameters)), {
+    Nc <- Sc + V1 + V2 + Ec + Ic + Rc
+    Na <- Sa + Ea + ISa + IAa + Ra
+    Nh <- Nc + Na
+    # Differential equations
+    dSc <- Lambda_c + omega_c * Rc - (1 - nu1) * a * b * (Iv / Nh) * Sc - (nu1 + mu + phi) * Sc
+    dV1 <- nu1 * Sc - a * b * (1 - theta1) * (Iv / Nh) * V1 - (mu + phi + nu2) * V1
+    dV2 <- nu2 * V1 - a * b * (1 - theta2) * (Iv / Nh) * V2 - (mu + phi) * V2
+    dEc <- a * b * (Iv / Nh) * Sc + a * b * (1 - theta1) * (Iv / Nh) * V1 + a * b * (1 - theta2) * (Iv / Nh) * V2 - (sigma_c + mu + phi) * Ec
+    dIc <- sigma_c * Ec - (gamma_c + delta_c + mu + phi) * Ic
+    dRc <- gamma_c * Ic - (omega_c + mu + phi) * Rc
+    
+    dSa <- phi * Sc + omega_a * Ra - a * b * (Iv / Nh) * Sa - mu * Sa
+    dEa <- phi * Ec + a * b * (Iv / Nh) * Sa - (sigma_a + mu) * Ea
+    dISa <- phi * Ic + p * sigma_a * Ea - (r * gamma_a + mu + (1 - r) * alpha_a) * ISa
+    dIAa <- (1 - p) * sigma_a * Ea + (1 - r) * alpha_a * ISa - (xi_a + mu) * IAa
+    dRa <- phi * Rc + xi_a * IAa + r * gamma_a * ISa - (omega_a + mu) * Ra
+    
+    dSv <- Lambda_v - a * c * ((Ic + ISa + q * IAa) / Nh) * Sv - mu_v * Sv
+    dEv <- a * c * ((Ic + ISa + q * IAa) / Nh) * Sv - (sigma_v + mu_v) * Ev
+    dIv <- sigma_v * Ev - mu_v * Iv
+    
+    # Calculate the cumulative cost
+    dTotalCost <- (nu1 * cost_per_child * Sc) + (nu2 * cost_per_child * V1)
+    
+    # Return the rates of change
+    list(c(dSc, dV1, dV2, dEc, dIc, dRc, dSa, dEa, dISa, dIAa, dRa, dSv, dEv, dIv, dTotalCost))
+  })
+}
+
+# Parameters
+parameters <- c(
+  
+  Lambda_c = 39700,
+  Lambda_v = 1250000,
+  omega_c = 0.081,
+  nu1 = 0.3,
+  nu2 = 0.5,
+  phi = 0.00549,
+  theta1 = 0.65,
+  theta2 = 0.75,
+  mu = 0.0015,
+  a = 15,
+  b = 0.022,
+  c = 0.48,  
+  gamma_c = 0.042,
+  sigma_c = 6.09,
+  delta_c = 0.01,
+  omega_a = 0.081,
+  sigma_a = 2.1,
+  p = 0.637,
+  r = 0.4,
+  gamma_a = 0.3,
+  alpha_a = 0.1,
+  xi_a = 0.06,
+  q = 0.68,
+  sigma_v = 0.02,
+  mu_v = 1.5,
+  cost_per_child = 10  # Cost per child (in dollars)
+)
+
+# Initial state values
+initial_state <- c(
+  Sc = 1000,
+  V1 = 500,
+  V2 = 300,
+  Ec = 200,
+  Ic = 50,
+  Rc = 100,
+  Sa = 1200,
+  Ea = 400,
+  ISa = 60,
+  IAa = 30,
+  Ra = 150,
+  Sv = 5000,
+  Ev = 1000,
+  Iv = 200,
+  TotalCost = 0  # Initial total cost
+)
+
+
+# Solve the system of differential equations
+output3 <- ode(initial_state,times,kano_vaccine_model3,parameters)
+
+# Convert output to a data frame
+output_df3 <- as.data.frame(output2)
+# Create plots for children, adults, and mosquitoes
+plot_children <- ggplot(data = output_df3, aes(x = time)) +
+  geom_line(aes(y = Sc, color = "Susceptible Children (Sc)")) +
+  geom_line(aes(y = V1, color = "Vaccine 1 (V1)")) +
+  geom_line(aes(y = V2, color = "Vaccine 2 (V2)")) +
+  geom_line(aes(y = Ec, color = "Exposed Children (Ec)")) +
+  geom_line(aes(y = Ic, color = "Infectious Children (Ic)")) +
+  geom_line(aes(y = Rc, color = "Recovered Children (Rc)")) +
+  labs(title = "Children Compartments Over Time",
+       x = "Time (days)",
+       y = "Population",
+       color = "Compartments") +
+  theme_minimal()
+
+plot_adults <- ggplot(data = output_df3, aes(x = time)) +
+  geom_line(aes(y = Sa, color = "Susceptible Adults (Sa)")) +
+  geom_line(aes(y = Ea, color = "Exposed Adults (Ea)")) +
+  geom_line(aes(y = ISa, color = "Infectious Susceptible Adults (ISa)")) +
+  geom_line(aes(y = IAa, color = "Infectious Adults (IAa)")) +
+  geom_line(aes(y = Ra, color = "Recovered Adults (Ra)")) +
+  labs(title = "Adults Compartments Over Time",
+       x = "Time (days)",
+       y = "Population",
+       color = "Compartments") +
+  theme_minimal()
+
+plot_mosquitoes <- ggplot(data = output_df3, aes(x = time)) +
+  geom_line(aes(y = Sv, color = "Susceptible Vectors (Sv)")) +
+  geom_line(aes(y = Ev, color = "Exposed Vectors (Ev)")) +
+  geom_line(aes(y = Iv, color = "Infectious Vectors (Iv)")) +
+  labs(title = "Mosquito Compartments Over Time",
+       x = "Time (days)",
+       y = "Population",
+       color = "Compartments") +
+  theme_minimal()
+
+# Arrange the plots in a grid
+grid.arrange(plot_children)
+grid.arrange(plot_adults)
+grid.arrange(plot_mosquitoes)
+
+
+Infected_high_vaccine_cov = output_df3$Ic
+# Calculate total costs for scenario 1
+compute_total_cost3 <- function(df) {
+  final_cost <- tail(df$TotalCost, n = 1)  # Get the last value in the cumulative cost column
+  return(final_cost)
+}
+
+# Assuming 'results' is a list of data frames for different scenarios
+results3 <- list(scenario3 = output_df3) # Example for illustration
+total_costs3 <- sapply(results3, compute_total_cost3)
+
+# Print total costs for each scenario
+cat("Total costs over time period:\n")
+cat("Scenario 3 (High Coverage): $", total_costs3["scenario3"], "\n")
+
+#------All Output---------------
+Infected_no_vaccine <- output_df$Ic
+Infected_low_vaccine_cov <- output_df1$Ic
+Infected_moderate_vaccine_cov <- output_df2$Ic
+Infected_high_vaccine_cov <- output_df3$Ic
+length(Infected_no_vaccine)
+length(Infected_low_vaccine_cov)
+length(Infected_moderate_vaccine_cov)
+length(Infected_high_vaccine_cov)
+Time <- output_df$time
+# Combine the outputs into a single data frame
+combined_output <- data.frame(
+  
+  Time <- Time,
+  Infected_no_vaccine = Infected_no_vaccine,
+  Infected_low_vaccine_cov = Infected_low_vaccine_cov,
+  Infected_moderate_vaccine_cov = Infected_moderate_vaccine_cov,
+  Infected_high_vaccine_cov = Infected_high_vaccine_cov
+)
+# Print the combined data frame
+print(combined_output)
+
+# Plot the first scenario
+plot(combined_output$Time, combined_output$Infected_no_vaccine, type = "l",
+     col = "blue", lty = 1, lwd = 2,
+     xlab = "Time", ylab = "Number of Infected Individuals",
+     main = "Infected Individuals Over Time")
+
+# Add lines for the other scenarios
+lines(combined_output$Time, combined_output$Infected_low_vaccine_cov, col = "green", lty = 1, lwd = 2)
+lines(combined_output$Time, combined_output$Infected_moderate_vaccine_cov, col = "brown", lty = 1, lwd = 2)
+lines(combined_output$Time, combined_output$Infected_high_vaccine_cov, col = "red", lty = 1, lwd = 2)
+
+# Add a legend
+legend("topright", legend = c("No Vaccine", "Low Vaccine Coverage", "Moderate Vaccine Coverage", "High Vaccine Coverage"),
+       col = c("blue", "green", "brown", "red"), lty = 1, lwd = 2, cex = 0.4)
+
+
+###--------- Cases Averted ------------------
+# Total cases for each scenario
+total_cases_no_vaccine <- sum(combined_output$Infected_no_vaccine)
+total_cases_low_vaccine_cov <- sum(combined_output$Infected_low_vaccine_cov)
+total_cases_moderate_vaccine_cov <- sum(combined_output$Infected_moderate_vaccine_cov)
+total_cases_high_vaccine_cov <- sum(combined_output$Infected_high_vaccine_cov)
+
+# Calculate cases averted by comparing with no vaccine scenario
+cases_averted_low_vaccine_cov <- sprintf("%.2f",total_cases_no_vaccine - total_cases_low_vaccine_cov)
+cases_averted_moderate_vaccine_cov <- sprintf("%.2f",total_cases_no_vaccine - total_cases_moderate_vaccine_cov)
+cases_averted_high_vaccine_cov <- sprintf("%.2f",total_cases_no_vaccine - total_cases_high_vaccine_cov)
+
+# Print the cases averted for each scenario
+cat("Cases averted with low vaccine coverage:", cases_averted_low_vaccine_cov, "\n")
+cat("Cases averted with moderate vaccine coverage:", cases_averted_moderate_vaccine_cov, "\n")
+cat("Cases averted with high vaccine coverage:", cases_averted_high_vaccine_cov, "\n")
+
+# Plot the first scenario
+plot(combined_output$Time, combined_output$Infected_no_vaccine, type = "l",
+     col = "blue", lty = 1, lwd = 2,
+     xlab = "Time", ylab = "Number of Infected Individuals",
+     main = "Infected Individuals and Cases Averted Over Time")
+
+# Add lines for the other scenarios
+lines(combined_output$Time, combined_output$Infected_low_vaccine_cov, col = "green", lty = 1, lwd = 2)
+lines(combined_output$Time, combined_output$Infected_moderate_vaccine_cov, col = "brown", lty = 1, lwd = 2)
+lines(combined_output$Time, combined_output$Infected_high_vaccine_cov, col = "red", lty = 1, lwd = 2)
+# Add a legend
+legend("bottom", legend = c("No Vaccine", "Low Vaccine Coverage", "Moderate Vaccine Coverage", "High Vaccine Coverage"),
+       col = c("blue", "green", "brown", "red"), lty = 1, lwd = 2, cex = 0.4)
+# Add cases averted as side notes using mtext
+# Add cases averted as a single line of text using mtext
+mtext(side = 3, line = 0,  # Position text very close to the plot
+      text = paste("Cases Averted: Low Cov:", cases_averted_low_vaccine_cov, 
+                   "| Mod Cov:", cases_averted_moderate_vaccine_cov, 
+                   "| High Cov:", cases_averted_high_vaccine_cov),
+      adj = 0, col = "green", cex = 0.8)
+

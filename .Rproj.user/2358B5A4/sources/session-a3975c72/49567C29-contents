@@ -1,0 +1,20 @@
+library(ggplot2)
+# Read in Nigeria shapefile
+nig <- st_read("C:/Users/ObiCharles/Documents/shps/sdr_subnational_boundaries2.shp")
+head(nig)
+# Check column names to confirm the exact name for the state column
+colnames(nig)
+
+# Extract Bayelsa state by matching the correct column name and state name
+sokoto <- nig[nig$REGNAME == "sokoto", ]
+kano <- nig[nig$REGNAME == "kano", ]
+Lagos <- nig[nig$REGNAME == "lagos", ]
+cross_river <- nig[nig$REGNAME == "cross river", ]
+
+# Plot map with Bayelsa highlighted in red
+ggplot() +
+  geom_sf(data = nig, fill ="lightgrey", color = "black") +  # Plot Nigeria map with light grey fill and blue borders
+  #geom_sf(data = sokoto, fill = "red", color = "black") +    # Highlight Bayelsa state with red fill and blue borders
+  #geom_sf(data = kano, fill = "green", color = "black") +
+  #geom_sf(data = cross_river, fill = "blue", color = "black") +
+  labs(title = "Map of Nigeria with Bayelsa and Kano State Highlighted")  # Title for the map

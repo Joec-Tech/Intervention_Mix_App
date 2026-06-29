@@ -1,0 +1,455 @@
+# ============================================================
+# KANO MALARIA INTERVENTION MIXES
+# Cumulative cases, cases averted, cost, and cost per case averted
+# Two-year prediction period
+# ============================================================
+
+# ------------------------------------------------------------
+# 0. LOAD REQUIRED PACKAGES
+# ------------------------------------------------------------
+
+library(deSolve)
+library(openxlsx)
+
+# ------------------------------------------------------------
+# 1. POPULATION AND FIXED PARAMETERS
+# ------------------------------------------------------------
+
+Nh0 <- 3665130
+Nm0 <- 15 * Nh0
+
+mu_m <- 30 / 42
+mu_h <- 1 / (70 * 12)
+
+lamda_h <- 2.17 * Nh0 / (100 * 12)
+lamda_m <- mu_m * Nm0
+
+gamma_h <- 30 / 10
+
+theta_smc <- 1.0
+xi_smc <- 30 / 28
+
+# ------------------------------------------------------------
+# 2. FITTED MODEL PARAMETERS FROM YOUR CODE
+# ------------------------------------------------------------
+
+alpha_h <- 5.8727747724199215
+delta_h <- 0.266552216
+
+beta_h <- 7.62025925
+beta_m <- 11.10040838
+
+sigma_h <- 0.36740775
+sigma_m <- 6.51275813
+
+amp <- 0.13912279
+omega <- 0.61276577
+phi <- 4.94906684
+
+# ------------------------------------------------------------
+# 3. INITIAL CONDITIONS FROM YOUR MODEL
+# ------------------------------------------------------------
+
+y0 <- c(
+  Sh    = 300295.3455870501,
+  P_smc = 3298617.0,
+  Eh    = 25660.35639452424,
+  Ih    = 38675.0,
+  Rh    = 1882.2980184251483,
+  Sm    = 54123108.16426387,
+  Em    = 70748.16741284482,
+  Im    = 783093.6683232895,
+  Inc   = 38675.0
+)
+
+# ------------------------------------------------------------
+# 4. MALARIA TRANSMISSION MODEL
+# ------------------------------------------------------------
+
+malaria_model <- function(t, y, parms) {
+  
+  with(as.list(c(y, parms)), {
+    
+    Nh <- Sh + P_smc + Eh + Ih + Rh
+    Nm <- Sm + Em + Im
+    
+    season_factor <- 1 + amp * cos(omega * t + phi)
+    
+    beta_h_t <- beta_h * season_factor
+    beta_m_t <- beta_m * season_factor
+    
+    dSh <- lamda_h -
+      (1 - LLIN) * beta_h_t * Sh * Im / Nm +
+      alpha_h * Rh +
+      xi_smc * P_smc -
+      (mu_h + theta_smc) * Sh
+    
+    dP_smc <- theta_smc * Sh -
+      (xi_smc + mu_h) * P_smc
+    
+    dEh <- (1 - LLIN) * beta_h_t * Sh * Im / Nm -
+      (sigma_h + mu_h) * Eh
+    
+    dIh <- sigma_h * Eh -
+      (gamma_h + mu_h + delta_h) * Ih
+    
+    dRh <- gamma_h * Ih -
+      (alpha_h + mu_h) * Rh
+    
+    dSm <- (1 - L - EMS) * lamda_m -
+      (1 - LLIN) * beta_m_t * Sm * Ih / Nh -
+      (mu_m + LLIN + IRS + EMS) * Sm
+    
+    dEm <- (1 - LLIN) * beta_m_t * Sm * Ih / Nh -
+      (sigma_m + LLIN + IRS + EMS + mu_m) * Em
+    
+    dIm <- sigma_m * Em -
+      (LLIN + IRS + EMS + mu_m) * Im
+    
+    dInc <- sigma_h * Eh
+    
+    list(c(dSh, dP_smc, dEh, dIh, dRh, dSm, dEm, dIm, dInc))
+  })
+}
+
+# ------------------------------------------------------------
+# 5. FUNCTION TO RUN ONE SCENARIO
+# ------------------------------------------------------------
+
+run_scenario <- function(LLIN_value, IRS_value, L_value, EMS_value = 0) {
+  
+  parms <- c(
+    LLIN = LLIN_value,
+    IRS  = IRS_value,
+    L    = L_value,
+    EMS  = EMS_value,
+    beta_h = beta_h,
+    beta_m = beta_m,
+    sigma_h = sigma_h,
+    sigma_m = sigma_m,
+    amp = amp,
+    omega = omega,
+    phi = phi
+  )
+  
+  # 0 to 96 months
+  # 0-72 months represent historical/fitting period
+  # 73-96 months represent the two-year prediction period
+  times <- seq(0, 96, by = 1)
+  
+  out <- ode(
+    y = y0,
+    times = times,
+    func = malaria_model,
+    parms = parms,
+    method = "lsoda"
+  )
+  
+  out <- as.data.frame(out)
+  
+  # Monthly incidence from cumulative incidence
+  monthly_incidence <- diff(out$Inc)
+  
+  # Two-year prediction period: months 73 to 96
+  two_year_cases <- monthly_incidence[73:96]
+  
+  cumulative_cases_2yrs <- sum(two_year_cases, na.rm = TRUE)
+  
+  return(cumulative_cases_2yrs)
+}
+
+# ------------------------------------------------------------
+# 6. DEFINE INTERVENTION SCENARIOS
+# ------------------------------------------------------------
+
+scenarios <- data.frame(
+  Scenario = c(
+    "Baseline",
+    "LLIN=63%, IRS=10%, L=10%",
+    "LLIN=63%, IRS=20%, L=20%",
+    "LLIN=63%, IRS=30%, L=15%",
+    "LLIN=70%, IRS=10%, L=10%",
+    "LLIN=80%, IRS=20%, L=20%"
+  ),
+  
+  LLIN = c(0.63, 0.63, 0.63, 0.63, 0.70, 0.80),
+  IRS  = c(0.00, 0.10, 0.20, 0.30, 0.10, 0.20),
+  L    = c(0.00, 0.10, 0.20, 0.15, 0.10, 0.20),
+  EMS  = c(0.00, 0.00, 0.00, 0.00, 0.00, 0.00)
+)
+
+# ------------------------------------------------------------
+# 7. RUN ALL SCENARIOS
+# ------------------------------------------------------------
+
+scenarios$Cumulative_cases_2yrs <- mapply(
+  FUN = run_scenario,
+  LLIN_value = scenarios$LLIN,
+  IRS_value  = scenarios$IRS,
+  L_value    = scenarios$L,
+  EMS_value  = scenarios$EMS
+)
+
+# Baseline cumulative cases
+baseline_cases <- scenarios$Cumulative_cases_2yrs[
+  scenarios$Scenario == "Baseline"
+]
+
+# Cases averted
+scenarios$Cases_averted <- baseline_cases - scenarios$Cumulative_cases_2yrs
+
+# Baseline cases averted must be zero
+scenarios$Cases_averted[scenarios$Scenario == "Baseline"] <- 0
+
+# Round cases
+scenarios$Cumulative_cases_2yrs <- round(scenarios$Cumulative_cases_2yrs, 0)
+scenarios$Cases_averted <- round(scenarios$Cases_averted, 0)
+
+# ------------------------------------------------------------
+# 8. COST ASSUMPTIONS
+# Replace these values with your actual costs
+# ------------------------------------------------------------
+
+cost_LLIN_per_person <- 0
+cost_IRS_per_person  <- 0
+cost_L_per_person    <- 0
+cost_EMS_per_person  <- 0
+
+target_population <- Nh0
+
+scenarios$LLIN_cost <- scenarios$LLIN * target_population * cost_LLIN_per_person
+scenarios$IRS_cost  <- scenarios$IRS  * target_population * cost_IRS_per_person
+scenarios$L_cost    <- scenarios$L    * target_population * cost_L_per_person
+scenarios$EMS_cost  <- scenarios$EMS  * target_population * cost_EMS_per_person
+
+scenarios$Total_cost <- scenarios$LLIN_cost +
+  scenarios$IRS_cost +
+  scenarios$L_cost +
+  scenarios$EMS_cost
+
+scenarios$Cost_per_case_averted <- ifelse(
+  scenarios$Cases_averted > 0,
+  scenarios$Total_cost / scenarios$Cases_averted,
+  NA
+)
+
+# ------------------------------------------------------------
+# 9. CLEAN RESULTS TABLE
+# ------------------------------------------------------------
+
+results_table <- scenarios[, c(
+  "Scenario",
+  "LLIN",
+  "IRS",
+  "L",
+  "EMS",
+  "Cumulative_cases_2yrs",
+  "Cases_averted",
+  "LLIN_cost",
+  "IRS_cost",
+  "L_cost",
+  "EMS_cost",
+  "Total_cost",
+  "Cost_per_case_averted"
+)]
+
+print(results_table)
+
+# Export to Excel
+write.xlsx(
+  results_table,
+  file = "Kano_intervention_mix_cases_averted_cost.xlsx",
+  overwrite = TRUE
+)
+
+# ------------------------------------------------------------
+# 10. BAR PLOT:
+# CASES AVERTED WITH SLANTED X-AXIS LABELS
+# AND Y-AXIS IN MILLIONS
+# ------------------------------------------------------------
+
+# Save plot as PNG
+png(
+  filename = "Kano_cases_averted_barplot.png",
+  width = 1200,
+  height = 800,
+  res = 120
+)
+
+# Give enough bottom margin for slanted labels
+par(mar = c(11, 6, 4, 2))
+
+# Maximum y value
+ymax <- max(results_table$Cases_averted, na.rm = TRUE) * 1.15
+
+# Create barplot without default axes
+bp <- barplot(
+  height = results_table$Cases_averted,
+  names.arg = FALSE,
+  col = "skyblue",
+  border = "gray30",
+  ylim = c(0, ymax),
+  ylab = "Cases Averted",
+  main = "Cumulative Malaria Incidence Averted for Different Scenarios (Kano State) Over a Two Year Period",
+  axes = FALSE
+)
+
+# Add box
+box()
+
+# Add horizontal dotted grid lines
+grid(
+  nx = NA,
+  ny = NULL,
+  col = "gray80",
+  lty = "dotted"
+)
+
+# Redraw bars so grid stays behind bars
+bp <- barplot(
+  height = results_table$Cases_averted,
+  names.arg = FALSE,
+  col = "skyblue",
+  border = "gray30",
+  ylim = c(0, ymax),
+  ylab = "Cases Averted",
+  main = "Cumulative Malaria Incidence Averted for Different Scenarios (Kano State) Over a Two Year Period",
+  axes = FALSE,
+  add = TRUE,
+  cex.main = 0.5
+)
+
+# Y-axis in millions
+yticks <- pretty(c(0, ymax))
+
+axis(
+  side = 2,
+  at = yticks,
+  labels = round(yticks / 1e6, 1),
+  las = 1
+)
+
+# Add exponential multiplier
+mtext(
+  expression(x10^6),
+  side = 2,
+  line = 3.8,
+  cex = 1
+)
+
+# Slanted x-axis labels
+text(
+  x = bp,
+  y = par("usr")[3] - 0.035 * diff(par("usr")[3:4]),
+  labels = results_table$Scenario,
+  srt = 45,
+  adj = 1,
+  xpd = TRUE,
+  cex = 0.85
+)
+
+# X-axis title
+mtext(
+  "Scenarios",
+  side = 1,
+  line = 8.5,
+  cex = 1
+)
+
+# Add values on top of bars
+text(
+  x = bp,
+  y = results_table$Cases_averted,
+  labels = format(
+    results_table$Cases_averted,
+    big.mark = "",
+    scientific = FALSE
+  ),
+  pos = 3,
+  cex = 0.8
+)
+
+dev.off()
+
+# ------------------------------------------------------------
+# 11. ALSO DISPLAY PLOT IN RSTUDIO PLOT WINDOW
+# ------------------------------------------------------------
+
+par(mar = c(11, 6, 4, 2))
+
+ymax <- max(results_table$Cases_averted, na.rm = TRUE) * 1.15
+
+bp <- barplot(
+  height = results_table$Cases_averted,
+  names.arg = FALSE,
+  col = "skyblue",
+  border = "gray30",
+  ylim = c(0, ymax),
+  ylab = "Cases Averted",
+  main = "Cumulative Malaria Incidence Averted for Different Scenarios (Kano State) Over a Two Year Period",
+  axes = FALSE
+)
+
+box()
+
+grid(
+  nx = NA,
+  ny = NULL,
+  col = "gray80",
+  lty = "dotted"
+)
+
+bp <- barplot(
+  height = results_table$Cases_averted,
+  names.arg = FALSE,
+  col = "skyblue",
+  border = "gray30",
+  ylim = c(0, ymax),
+  axes = FALSE,
+  add = TRUE
+)
+
+yticks <- pretty(c(0, ymax))
+
+axis(
+  side = 2,
+  at = yticks,
+  labels = round(yticks / 1e6, 1),
+  las = 1
+)
+
+mtext(
+  expression(x10^6),
+  side = 2,
+  line = 3.8,
+  cex = 1
+)
+
+text(
+  x = bp,
+  y = par("usr")[3] - 0.035 * diff(par("usr")[3:4]),
+  labels = results_table$Scenario,
+  srt = 45,
+  adj = 1,
+  xpd = TRUE,
+  cex = 0.85
+)
+
+mtext(
+  "Scenarios",
+  side = 1,
+  line = 8.5,
+  cex = 1
+)
+
+text(
+  x = bp,
+  y = results_table$Cases_averted,
+  labels = format(
+    results_table$Cases_averted,
+    big.mark = "",
+    scientific = FALSE
+  ),
+  pos = 3,
+  cex = 0.8
+)

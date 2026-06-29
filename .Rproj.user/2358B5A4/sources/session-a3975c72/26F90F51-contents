@@ -1,0 +1,258 @@
+# ===================================================
+# Nigeria Malaria Percentage Choropleth Map
+# Using REGNAME as the state-name column
+# ===================================================
+
+# Install packages if needed
+# install.packages(c("sf", "dplyr", "ggplot2", "stringr", "tibble"))
+
+library(sf)
+library(dplyr)
+library(ggplot2)
+library(stringr)
+library(tibble)
+
+# ---------------------------------------------------
+# 1. Reset graphics device
+# ---------------------------------------------------
+graphics.off()
+# ---------------------------------------------------
+# 1. Read Nigeria shapefile
+# ---------------------------------------------------
+shapefile_path <- "C:/Users/ObiCharles/Documents/shps/sdr_subnational_boundaries2.shp"
+
+nga <- st_read(shapefile_path)
+
+# Confirm that REGNAME exists
+names(nga)
+
+# Use REGNAME column
+state_col <- "REGNAME"
+
+if (!state_col %in% names(nga)) {
+  stop("REGNAME column was not found. Check names(nga) and confirm the state-name column.")
+}
+
+# Transform CRS
+if (!is.na(st_crs(nga))) {
+  nga <- st_transform(nga, 4326)
+}
+
+# ---------------------------------------------------
+# 3. Enter malaria percentage data
+# ---------------------------------------------------
+malaria_df <- tribble(
+  ~state_name, ~percent,
+  "Abia", 15,
+  "Adamawa", 11,
+  "Akwa Ibom", 30,
+  "Anambra", 5,
+  "Bauchi", 32,
+  "Bayelsa", 17,
+  "Benue", 18,
+  "Borno", 6,
+  "Cross River", 24,
+  "Delta", 10,
+  "Ebonyi", 26,
+  "Edo", 23,
+  "Ekiti", 21,
+  "Enugu", 24,
+  "FCT-Abuja", 19,
+  "Gombe", 18,
+  "Imo", 16,
+  "Jigawa", 25,
+  "Kaduna", 16,
+  "Kano", 26,
+  "Katsina", 29,
+  "Kebbi", 49,
+  "Kogi", 16,
+  "Kwara", 6,
+  "Lagos", 3,
+  "Nasarawa", 15,
+  "Niger", 21,
+  "Ogun", 25,
+  "Ondo", 27,
+  "Osun", 19,
+  "Oyo", 21,
+  "Plateau", 19,
+  "Rivers", 9,
+  "Sokoto", 36,
+  "Taraba", 18,
+  "Yobe", 21,
+  "Zamfara", 37
+)
+
+# ---------------------------------------------------
+# 4. Clean state names for merging
+# ---------------------------------------------------
+clean_name <- function(x) {
+  x <- tolower(trimws(as.character(x)))
+  
+  x <- case_when(
+    str_detect(x, "federal capital") ~ "fctabuja",
+    str_detect(x, "abuja") ~ "fctabuja",
+    x %in% c("fct", "fct abuja", "abuja fct") ~ "fctabuja",
+    TRUE ~ x
+  )
+  
+  x <- str_replace_all(x, "state", "")
+  x <- str_replace_all(x, "&", "and")
+  x <- str_replace_all(x, "[^a-z]", "")
+  
+  x <- case_when(
+    x == "nassarawa" ~ "nasarawa",
+    x == "federalcapitalterritory" ~ "fctabuja",
+    x == "federalcapitalterritoryabuja" ~ "fctabuja",
+    x == "abuja" ~ "fctabuja",
+    x == "fct" ~ "fctabuja",
+    TRUE ~ x
+  )
+  
+  return(x)
+}
+
+# Create join key in shapefile
+nga <- nga %>%
+  mutate(state_key = clean_name(.data[[state_col]]))
+
+# Create join key in malaria data
+malaria_df <- malaria_df %>%
+  mutate(state_key = clean_name(state_name))
+
+# ---------------------------------------------------
+# 5. Join malaria data to shapefile
+# ---------------------------------------------------
+map_df <- nga %>%
+  left_join(malaria_df, by = "state_key")
+
+# Check unmatched states
+unmatched <- map_df %>%
+  filter(is.na(percent)) %>%
+  st_drop_geometry() %>%
+  select(REGNAME, state_key)
+
+print(unmatched)
+
+# ---------------------------------------------------
+# 6. Create malaria percentage categories
+# ---------------------------------------------------
+map_df <- map_df %>%
+  mutate(
+    malaria_class = case_when(
+      percent >= 3  & percent <= 10 ~ "3 - 10%",
+      percent >= 11 & percent <= 20 ~ "11 - 20%",
+      percent >= 21 & percent <= 30 ~ "21 - 30%",
+      percent >= 31 & percent <= 40 ~ "31 - 40%",
+      percent >= 41 & percent <= 49 ~ "41 - 49%",
+      TRUE ~ NA_character_
+    ),
+    malaria_class = factor(
+      malaria_class,
+      levels = c("3 - 10%", "11 - 20%", "21 - 30%", "31 - 40%", "41 - 49%")
+    )
+  )
+
+# ---------------------------------------------------
+# 7. Define map colours
+# ---------------------------------------------------
+map_colors <- c(
+  "3 - 10%"  = "#F7E3A1",
+  "11 - 20%" = "#FFD36E",
+  "21 - 30%" = "#FF944D",
+  "31 - 40%" = "#FF5733",
+  "41 - 49%" = "#E6123A"
+)
+
+# ---------------------------------------------------
+# 8. Create label positions
+# ---------------------------------------------------
+label_points <- st_point_on_surface(map_df)
+coords <- st_coordinates(label_points)
+
+label_df <- map_df %>%
+  st_drop_geometry() %>%
+  mutate(
+    x = coords[, 1],
+    y = coords[, 2],
+    label_state = case_when(
+      state_name == "Akwa Ibom" ~ "Akwa\nIbom",
+      state_name == "Cross River" ~ "Cross\nRiver",
+      state_name == "FCT-Abuja" ~ "FCT-\nAbuja",
+      TRUE ~ state_name
+    ),
+    label = paste0(label_state, "\n", percent, " %")
+  ) %>%
+  filter(!is.na(percent))
+
+# Optional offsets for small states
+offset_df <- tribble(
+  ~state_name, ~dx, ~dy,
+  "Lagos", -0.55, -0.25,
+  "Anambra", -0.40, -0.25,
+  "Delta", -0.30, -0.35,
+  "Rivers", -0.10, -0.45,
+  "Bayelsa", -0.35, -0.45,
+  "Abia", 0.35, -0.45,
+  "Imo", -0.15, -0.20,
+  "FCT-Abuja", 0.05, 0.10
+)
+
+label_df <- label_df %>%
+  left_join(offset_df, by = "state_name") %>%
+  mutate(
+    dx = ifelse(is.na(dx), 0, dx),
+    dy = ifelse(is.na(dy), 0, dy),
+    x_label = x + dx,
+    y_label = y + dy
+  )
+
+# ---------------------------------------------------
+# 9. Plot the map
+# ---------------------------------------------------
+p <- ggplot() +
+  geom_sf(
+    data = map_df,
+    aes(fill = malaria_class),
+    color = "grey40",
+    linewidth = 0.35
+  ) +
+  geom_segment(
+    data = label_df %>% filter(dx != 0 | dy != 0),
+    aes(x = x_label, y = y_label, xend = x, yend = y),
+    linewidth = 0.25,
+    color = "black"
+  ) +
+  geom_text(
+    data = label_df,
+    aes(x = x_label, y = y_label, label = label),
+    size = 3,
+    color = "black"
+  ) +
+  scale_fill_manual(
+    values = map_colors,
+    drop = FALSE,
+    na.value = "lightgrey",
+    name = NULL
+  ) +
+  theme_void() +
+  theme(
+    legend.position = c(0.88, 0.18),
+    legend.text = element_text(size = 11),
+    legend.key.size = unit(0.6, "cm")
+  )
+
+# ---------------------------------------------------
+# 10. Display and save map
+# ---------------------------------------------------
+graphics.off()
+
+print(p)
+
+ggsave(
+  filename = "nigeria_malaria_percent_map.png",
+  plot = p,
+  width = 10,
+  height = 8,
+  dpi = 300,
+  device = "png"
+)

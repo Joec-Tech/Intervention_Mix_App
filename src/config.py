@@ -14,6 +14,7 @@ OUTPUT_DIR = PROJECT_ROOT / "outputs"
 FIGURES_DIR = OUTPUT_DIR / "figures"
 TABLES_DIR = OUTPUT_DIR / "tables"
 
+SHAPEFILE_PATH = PROJECT_ROOT / "data" / "shapefiles" / "shps"/"sdr_subnational_boundaries2.shp"
 
 # ============================================================
 # KANO STATE PARAMETERS
@@ -57,3 +58,7 @@ Ih0_manual = 38675
 Rh0_manual = 1882
 
 Inc0_manual = Ih0_manual
+
+# ==========================================================
+# Shapefile
+# =========================================================

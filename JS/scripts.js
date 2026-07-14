@@ -520,54 +520,827 @@ function drawCoverageChart(canvas, coverage) {
     colorFor: (_, i) => ["#0f766e", "#2563eb", "#f59e0b", "#7c3aed"][i]
   });
 }
+function ensureCostEffectTooltip() {
+  let tooltip = document.getElementById("costEffectTooltip");
+
+  if (!tooltip) {
+    tooltip = document.createElement("div");
+    tooltip.id = "costEffectTooltip";
+
+    tooltip.style.position = "fixed";
+    tooltip.style.zIndex = "9999";
+    tooltip.style.background = "#0f172a";
+    tooltip.style.color = "#ffffff";
+    tooltip.style.padding = "10px 12px";
+    tooltip.style.borderRadius = "10px";
+    tooltip.style.font = "12px Inter, system-ui, sans-serif";
+    tooltip.style.boxShadow = "0 10px 25px rgba(15, 23, 42, 0.25)";
+    tooltip.style.pointerEvents = "none";
+    tooltip.style.display = "none";
+    tooltip.style.maxWidth = "280px";
+    tooltip.style.lineHeight = "1.45";
+
+    document.body.appendChild(tooltip);
+  }
+
+  return tooltip;
+}
+
+function handleCostEffectHover(event) {
+  const canvas = event.currentTarget;
+  const rect = canvas.getBoundingClientRect();
+
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+
+  const hitAreas = canvas._costEffectHitAreas || [];
+
+  const hit = hitAreas.find((area) =>
+    x >= area.x &&
+    x <= area.x + area.w &&
+    y >= area.y &&
+    y <= area.y + area.h
+  );
+
+  const tooltip = ensureCostEffectTooltip();
+
+  if (!hit) {
+    tooltip.style.display = "none";
+    canvas.style.cursor = "default";
+    return;
+  }
+
+  canvas.style.cursor = hit.canLoadScenario ? "pointer" : "default";
+
+  const d = hit.data;
+
+  const cpaText = Number.isFinite(d.costPerCaseAverted)
+    ? formatCurrency(d.costPerCaseAverted)
+    : "Not applicable";
+
+  tooltip.innerHTML = `
+    <strong>${hit.label}</strong><br>
+    Scenario: ${scenarioName(d.coverage)}<br>
+    Total cost: ${formatCurrency(d.totalCost)}<br>
+    Cases averted: ${formatNumber(Math.round(d.casesAverted))}<br>
+    Cost per case averted: ${cpaText}<br>
+    ${hit.canLoadScenario ? "<em>Click to load this saved scenario</em>" : "<em>Current scenario</em>"}
+  `;
+
+  tooltip.style.left = `${event.clientX + 14}px`;
+  tooltip.style.top = `${event.clientY + 14}px`;
+  tooltip.style.display = "block";
+}
+
+function hideCostEffectTooltip(event) {
+  const tooltip = ensureCostEffectTooltip();
+  tooltip.style.display = "none";
+  event.currentTarget.style.cursor = "default";
+}
+
+function handleCostEffectClick(event) {
+  const canvas = event.currentTarget;
+  const rect = canvas.getBoundingClientRect();
+
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+
+  const hitAreas = canvas._costEffectHitAreas || [];
+
+  const hit = hitAreas.find((area) =>
+    x >= area.x &&
+    x <= area.x + area.w &&
+    y >= area.y &&
+    y <= area.y + area.h
+  );
+
+  if (!hit || !hit.canLoadScenario) return;
+
+  const coverage = hit.data.coverage;
+
+  setCoverageUI({
+    LLIN: Math.round(coverage.LLIN * 100),
+    IRS: Math.round(coverage.IRS * 100),
+    L: Math.round(coverage.L * 100),
+    EMS: Math.round(coverage.EMS * 100)
+  });
+}
 
 function drawCostEffectChart(canvas, data) {
+  if (!canvas || !data || data.length === 0) return;
+
   const { ctx, width, height } = resizeCanvas(canvas);
 
   ctx.clearRect(0, 0, width, height);
 
   const area = {
     left: 82,
-    right: width - 34,
-    top: 28,
-    bottom: height - 58
+    right: width - 24,
+    top: 44,
+    bottom: height - 82
   };
 
   area.width = area.right - area.left;
   area.height = area.bottom - area.top;
 
-  const xMax = Math.max(...data.map((d) => d.totalCost), 1) * 1.18;
-  const yMax = Math.max(...data.map((d) => d.casesAverted), 1) * 1.18;
+  const values = data.map((d) =>
+    Number.isFinite(d.costPerCaseAverted) ? d.costPerCaseAverted : 0
+  );
 
-  drawAxis(ctx, area, yMax, (v) => `${formatNumber(v / 1000000, 1)}m`);
+  const yMax = Math.max(...values, 1) * 1.2;
+
+  drawAxis(ctx, area, yMax, (v) => `${formatNumber(v, 0)}`);
+
+  drawLegend(
+    ctx,
+    [
+      { label: "Saved scenario", color: "#0f766e" },
+      { label: "Current scenario", color: "#dc2626" }
+    ],
+    area.left,
+    22
+  );
+
+  ctx.save();
+  ctx.fillStyle = "#64748b";
+  ctx.font = "12px Inter, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.translate(18, area.top + area.height / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillText("USD per case averted", 0, 0);
+  ctx.restore();
+
+  const maxBarWidth = 42;
+  const minBarWidth = 16;
+  const gap = 14;
+
+  const availableBarSpace = area.width - gap * (data.length - 1);
+
+  const barWidth = Math.min(
+    maxBarWidth,
+    Math.max(minBarWidth, availableBarSpace / data.length)
+  );
+
+  const totalBarsWidth =
+    data.length * barWidth + (data.length - 1) * gap;
+
+  const startX =
+    area.left + (area.width - totalBarsWidth) / 2;
+
+  const hitAreas = [];
+
+  data.forEach((d, index) => {
+    const isCurrent = index === data.length - 1;
+    const canLoadScenario = !isCurrent;
+
+    const value = Number.isFinite(d.costPerCaseAverted)
+      ? d.costPerCaseAverted
+      : 0;
+
+    const x = startX + index * (barWidth + gap);
+
+    const barHeight = value > 0
+      ? Math.max(4, (value / yMax) * area.height)
+      : 4;
+
+    const y = area.bottom - barHeight;
+
+    ctx.fillStyle = isCurrent ? "#dc2626" : "#0f766e";
+    ctx.fillRect(x, y, barWidth, barHeight);
+
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "11px Inter, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+
+    const valueLabel = Number.isFinite(d.costPerCaseAverted)
+      ? formatCurrency(d.costPerCaseAverted)
+      : "NA";
+
+    ctx.fillText(valueLabel, x + barWidth / 2, y - 7);
+
+    ctx.fillStyle = "#64748b";
+    ctx.save();
+    ctx.translate(x + barWidth / 2, area.bottom + 12);
+    ctx.rotate(-Math.PI / 4);
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.font = "11px Inter, system-ui, sans-serif";
+    ctx.fillText(d.shortLabel || d.label, 0, 0);
+    ctx.restore();
+
+    hitAreas.push({
+      x,
+      y: area.top,
+      w: barWidth,
+      h: area.height,
+      label: d.shortLabel || d.label,
+      data: d,
+      canLoadScenario
+    });
+  });
+
+  canvas._costEffectHitAreas = hitAreas;
+
+  if (!canvas.dataset.costEffectEventsAttached) {
+    canvas.addEventListener("mousemove", handleCostEffectHover);
+    canvas.addEventListener("mouseleave", hideCostEffectTooltip);
+    canvas.addEventListener("click", handleCostEffectClick);
+    canvas.dataset.costEffectEventsAttached = "true";
+  }
+}
+
+function handleCostEffectHover(event) {
+  const canvas = event.currentTarget;
+  const rect = canvas.getBoundingClientRect();
+
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+
+  const hitAreas = canvas._costEffectHitAreas || [];
+
+  const hit = hitAreas.find((area) =>
+    x >= area.x &&
+    x <= area.x + area.w &&
+    y >= area.y &&
+    y <= area.y + area.h
+  );
+
+  const tooltip = ensureCostEffectTooltip();
+
+  if (!hit) {
+    tooltip.style.display = "none";
+    canvas.style.cursor = "default";
+    return;
+  }
+
+  const d = hit.data;
+
+  const cpaText = Number.isFinite(d.costPerCaseAverted)
+    ? formatCurrency(d.costPerCaseAverted)
+    : "Not applicable";
+
+  canvas.style.cursor = hit.canLoadScenario ? "pointer" : "default";
+
+  tooltip.innerHTML = `
+    <strong>${hit.label}</strong><br>
+    Scenario: ${scenarioName(d.coverage)}<br>
+    Total cost: ${formatCurrency(d.totalCost)}<br>
+    Cases averted: ${formatNumber(Math.round(d.casesAverted))}<br>
+    Cost per case averted: ${cpaText}<br>
+    ${hit.canLoadScenario ? "<em>Click to load this saved scenario</em>" : "<em>Current scenario</em>"}
+  `;
+
+  tooltip.style.left = `${event.clientX + 14}px`;
+  tooltip.style.top = `${event.clientY + 14}px`;
+  tooltip.style.display = "block";
+}
+
+function hideCostEffectTooltip(event) {
+  const tooltip = ensureCostEffectTooltip();
+  tooltip.style.display = "none";
+  event.currentTarget.style.cursor = "default";
+}
+
+function handleCostEffectClick(event) {
+  const canvas = event.currentTarget;
+  const rect = canvas.getBoundingClientRect();
+
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+
+  const hitAreas = canvas._costEffectHitAreas || [];
+
+  const hit = hitAreas.find((area) =>
+    x >= area.x &&
+    x <= area.x + area.w &&
+    y >= area.y &&
+    y <= area.y + area.h
+  );
+
+  if (!hit || !hit.canLoadScenario) return;
+
+  const coverage = hit.data.coverage;
+
+  setCoverageUI({
+    LLIN: Math.round(coverage.LLIN * 100),
+    IRS: Math.round(coverage.IRS * 100),
+    L: Math.round(coverage.L * 100),
+    EMS: Math.round(coverage.EMS * 100)
+  });
+}
+
+function drawCostEffectChart(canvas, data) {
+  if (!canvas || !data || data.length === 0) return;
+
+
+  const { ctx, width, height } = resizeCanvas(canvas);
+
+  ctx.clearRect(0, 0, width, height);
+
+  const labelWidth = width < 650 ? 95 : 135;
+
+  const area = {
+    left: labelWidth,
+    right: width - 28,
+    top: 32,
+    bottom: height - 32
+  };
+
+  area.width = area.right - area.left;
+  area.height = area.bottom - area.top;
+
+  const values = data.map((d) =>
+    Number.isFinite(d.costPerCaseAverted) ? d.costPerCaseAverted : 0
+  );
+
+  const xMax = Math.max(...values, 1) * 1.15;
+
+  const rowGap = 10;
+  const barHeight = Math.max(
+    10,
+    Math.min(22, (area.height - rowGap * (data.length - 1)) / data.length)
+  );
+
+  const totalChartHeight =
+    data.length * barHeight + (data.length - 1) * rowGap;
+
+  const startY =
+    area.top + (area.height - totalChartHeight) / 2;
+
+  const hitAreas = [];
+
+  ctx.fillStyle = "#64748b";
+  ctx.font = "11px Inter, system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+
+  data.forEach((d, index) => {
+    const isCurrent = index === data.length - 1;
+    const canLoadScenario = !isCurrent;
+
+    const value = Number.isFinite(d.costPerCaseAverted)
+      ? d.costPerCaseAverted
+      : 0;
+
+    const y = startY + index * (barHeight + rowGap);
+
+    const barWidth = value > 0
+      ? Math.max(5, (value / xMax) * area.width)
+      : 5;
+
+    const label = d.shortLabel || d.label || `Scenario ${index + 1}`;
+
+    ctx.fillStyle = "#334155";
+    ctx.textAlign = "right";
+    ctx.fillText(label, area.left - 12, y + barHeight / 2);
+
+    ctx.fillStyle = "#e2e8f0";
+    ctx.fillRect(area.left, y, area.width, barHeight);
+
+    ctx.fillStyle = isCurrent ? "#dc2626" : "#0f766e";
+    ctx.fillRect(area.left, y, barWidth, barHeight);
+
+    ctx.fillStyle = "#0f172a";
+    ctx.textAlign = "left";
+    ctx.font = "11px Inter, system-ui, sans-serif";
+
+    const valueLabel = Number.isFinite(d.costPerCaseAverted)
+      ? formatCurrency(d.costPerCaseAverted)
+      : "NA";
+
+    ctx.fillText(
+      valueLabel,
+      Math.min(area.left + barWidth + 8, area.right - 60),
+      y + barHeight / 2
+    );
+
+    hitAreas.push({
+      x: 0,
+      y: y - 4,
+      w: width,
+      h: barHeight + 8,
+      label,
+      data: d,
+      canLoadScenario
+    });
+  });
+
+  ctx.fillStyle = "#64748b";
+  ctx.font = "11px Inter, system-ui, sans-serif";
+  ctx.textAlign = "left";
+  ctx.textBaseline = "top";
+  ctx.fillText("Lower USD per case averted is better", area.left, 8);
+
+  ctx.fillStyle = "#0f766e";
+  ctx.fillRect(width - 190, 10, 12, 8);
+  ctx.fillStyle = "#64748b";
+  ctx.fillText("Saved", width - 172, 7);
+
+  ctx.fillStyle = "#dc2626";
+  ctx.fillRect(width - 110, 10, 12, 8);
+  ctx.fillStyle = "#64748b";
+  ctx.fillText("Current", width - 92, 7);
+
+  canvas._costEffectHitAreas = hitAreas;
+
+  if (!canvas.dataset.costEffectEventsAttached) {
+    canvas.addEventListener("mousemove", handleCostEffectHover);
+    canvas.addEventListener("mouseleave", hideCostEffectTooltip);
+    canvas.addEventListener("click", handleCostEffectClick);
+    canvas.dataset.costEffectEventsAttached = "true";
+  }
+}
+
+function handleCostEffectHover(event) {
+  const canvas = event.currentTarget;
+  const rect = canvas.getBoundingClientRect();
+
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+
+  const hitAreas = canvas._costEffectHitAreas || [];
+
+  const hit = hitAreas.find((area) =>
+    x >= area.x &&
+    x <= area.x + area.w &&
+    y >= area.y &&
+    y <= area.y + area.h
+  );
+
+  const tooltip = ensureCostEffectTooltip();
+
+  if (!hit) {
+    tooltip.style.display = "none";
+    canvas.style.cursor = "default";
+    return;
+  }
+
+  canvas.style.cursor = hit.canLoadScenario ? "pointer" : "default";
+
+  const d = hit.data;
+
+  const cpaText = Number.isFinite(d.costPerCaseAverted)
+    ? formatCurrency(d.costPerCaseAverted)
+    : "Not applicable";
+
+  tooltip.innerHTML = `
+    <strong>${hit.label}</strong><br>
+    Scenario: ${scenarioName(d.coverage)}<br>
+    Total cost: ${formatCurrency(d.totalCost)}<br>
+    Cases averted: ${formatNumber(Math.round(d.casesAverted))}<br>
+    Cost per case averted: ${cpaText}<br>
+    ${hit.canLoadScenario ? "<em>Click to load this saved scenario</em>" : "<em>Current scenario</em>"}
+  `;
+
+  tooltip.style.left = `${event.clientX + 14}px`;
+  tooltip.style.top = `${event.clientY + 14}px`;
+  tooltip.style.display = "block";
+}
+
+function hideCostEffectTooltip(event) {
+  const tooltip = ensureCostEffectTooltip();
+  tooltip.style.display = "none";
+  event.currentTarget.style.cursor = "default";
+}
+
+function handleCostEffectClick(event) {
+  const canvas = event.currentTarget;
+  const rect = canvas.getBoundingClientRect();
+
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+
+  const hitAreas = canvas._costEffectHitAreas || [];
+
+  const hit = hitAreas.find((area) =>
+    x >= area.x &&
+    x <= area.x + area.w &&
+    y >= area.y &&
+    y <= area.y + area.h
+  );
+
+  if (!hit || !hit.canLoadScenario) return;
+
+  const coverage = hit.data.coverage;
+
+  setCoverageUI({
+    LLIN: Math.round(coverage.LLIN * 100),
+    IRS: Math.round(coverage.IRS * 100),
+    L: Math.round(coverage.L * 100),
+    EMS: Math.round(coverage.EMS * 100)
+  });
+}
+
+function drawCostEffectChart(canvas, data) {
+  if (!canvas || !data || data.length === 0) return;
+
+  const { ctx, width, height } = resizeCanvas(canvas);
+
+  ctx.clearRect(0, 0, width, height);
+
+  const area = {
+    left: 92,
+    right: width - 24,
+    top: 44,
+    bottom: height - 92
+  };
+
+  area.width = area.right - area.left;
+  area.height = area.bottom - area.top;
+
+  const values = data.map((d) =>
+    Number.isFinite(d.costPerCaseAverted) ? d.costPerCaseAverted : 0
+  );
+
+  const yMax = Math.max(...values, 1) * 1.2;
+
+  drawAxis(ctx, area, yMax, (v) => `${formatNumber(v, 0)}`);
+
+  drawLegend(
+    ctx,
+    [
+      { label: "Saved scenario", color: "#0f766e" },
+      { label: "Current scenario", color: "#dc2626" }
+    ],
+    area.left,
+    22
+  );
+
+  ctx.save();
+  ctx.fillStyle = "#64748b";
+  ctx.font = "12px Inter, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.translate(20, area.top + area.height / 2);
+  ctx.rotate(-Math.PI / 2);
+  ctx.fillText("USD per case averted", 0, 0);
+  ctx.restore();
+
+  const barWidth = Math.min(
+  42,
+  Math.max(18, area.width / (data.length * 3.5))
+);
+
+const gap = Math.min(
+  22,
+  Math.max(10, barWidth * 0.7)
+);
+
+const totalBarsWidth =
+  data.length * barWidth + (data.length - 1) * gap;
+
+const startX =
+  area.left + (area.width - totalBarsWidth) / 2;
+
+const hitAreas = [];
+
+data.forEach((d, index) => {
+  const isCurrent = index === data.length - 1;
+  const canLoadScenario = !isCurrent;
+
+  const value = Number.isFinite(d.costPerCaseAverted)
+    ? d.costPerCaseAverted
+    : 0;
+
+  const x = startX + index * (barWidth + gap);
+
+    const barHeight = value > 0
+      ? Math.max(5, (value / yMax) * area.height)
+      : 5;
+
+    const y = area.bottom - barHeight;
+
+    ctx.fillStyle = isCurrent ? "#dc2626" : "#0f766e";
+    ctx.fillRect(x, y, barWidth, barHeight);
+
+    ctx.fillStyle = "#0f172a";
+    ctx.font = "11px Inter, system-ui, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "bottom";
+
+    const valueLabel = Number.isFinite(d.costPerCaseAverted)
+      ? formatCurrency(d.costPerCaseAverted)
+      : "NA";
+
+    ctx.fillText(valueLabel, x + barWidth / 2, y - 8);
+
+    ctx.fillStyle = "#64748b";
+    ctx.save();
+    ctx.translate(x + barWidth / 2, area.bottom + 12);
+    ctx.rotate(-Math.PI / 4);
+    ctx.textAlign = "right";
+    ctx.textBaseline = "middle";
+    ctx.font = "11px Inter, system-ui, sans-serif";
+    ctx.fillText(d.shortLabel || d.label, 0, 0);
+    ctx.restore();
+
+    hitAreas.push({
+      x,
+      y: area.top,
+      w: barWidth,
+      h: area.height,
+      label: d.shortLabel || d.label,
+      data: d,
+      canLoadScenario
+    });
+  });
+
+  ctx.fillStyle = "#64748b";
+  ctx.font = "12px Inter, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillText("Saved scenarios and current scenario", area.left + area.width / 2, height - 28);
+
+  canvas._costEffectHitAreas = hitAreas;
+
+  if (!canvas.dataset.costEffectEventsAttached) {
+    canvas.addEventListener("mousemove", handleCostEffectHover);
+    canvas.addEventListener("mouseleave", hideCostEffectTooltip);
+    canvas.addEventListener("click", handleCostEffectClick);
+    canvas.dataset.costEffectEventsAttached = "true";
+  }
+}
+function ensureMonthlyBarTooltip() {
+  let tooltip = document.getElementById("monthlyBarTooltip");
+
+  if (!tooltip) {
+    tooltip = document.createElement("div");
+    tooltip.id = "monthlyBarTooltip";
+
+    tooltip.style.position = "fixed";
+    tooltip.style.zIndex = "9999";
+    tooltip.style.background = "#0f172a";
+    tooltip.style.color = "#ffffff";
+    tooltip.style.padding = "10px 12px";
+    tooltip.style.borderRadius = "10px";
+    tooltip.style.font = "12px Inter, system-ui, sans-serif";
+    tooltip.style.boxShadow = "0 10px 25px rgba(15, 23, 42, 0.25)";
+    tooltip.style.pointerEvents = "none";
+    tooltip.style.display = "none";
+    tooltip.style.maxWidth = "260px";
+    tooltip.style.lineHeight = "1.45";
+
+    document.body.appendChild(tooltip);
+  }
+
+  return tooltip;
+}
+
+function handleMonthlyBarHover(event) {
+  const canvas = event.currentTarget;
+  const rect = canvas.getBoundingClientRect();
+
+  const x = event.clientX - rect.left;
+  const y = event.clientY - rect.top;
+
+  const hitAreas = canvas._monthlyBarHitAreas || [];
+
+  const hit = hitAreas.find((area) =>
+    x >= area.x &&
+    x <= area.x + area.w &&
+    y >= area.y &&
+    y <= area.y + area.h
+  );
+
+  const tooltip = ensureMonthlyBarTooltip();
+
+  if (!hit) {
+    tooltip.style.display = "none";
+    canvas.style.cursor = "default";
+    return;
+  }
+
+  canvas.style.cursor = "pointer";
+
+  tooltip.innerHTML = `
+    <strong>${hit.monthLabel}</strong><br>
+    Baseline: ${formatNumber(Math.round(hit.baseline))} cases<br>
+    Selected scenario: ${formatNumber(Math.round(hit.selected))} cases<br>
+    Cases averted: ${formatNumber(Math.round(hit.averted))}<br>
+    Monthly reduction: ${formatNumber(hit.reductionPct, 1)}%
+  `;
+
+  tooltip.style.left = `${event.clientX + 14}px`;
+  tooltip.style.top = `${event.clientY + 14}px`;
+  tooltip.style.display = "block";
+}
+
+function hideMonthlyBarTooltip(event) {
+  const tooltip = ensureMonthlyBarTooltip();
+  tooltip.style.display = "none";
+  event.currentTarget.style.cursor = "default";
+}
+
+function drawMonthlyIncidenceBarChart(canvas, baselineResult, selectedResult) {
+  if (!canvas || !baselineResult || !selectedResult) return;
+
+  const { ctx, width, height } = resizeCanvas(canvas);
+
+  ctx.clearRect(0, 0, width, height);
+
+  const baselineValues = baselineResult.projectedMonthly || [];
+  const selectedValues = selectedResult.projectedMonthly || [];
+
+  const numberOfMonths = Math.min(
+    baselineValues.length,
+    selectedValues.length
+  );
+
+  const area = {
+    left: 76,
+    right: width - 24,
+    top: 44,
+    bottom: height - 64
+  };
+
+  area.width = area.right - area.left;
+  area.height = area.bottom - area.top;
+
+  const yMax = Math.max(
+    1,
+    ...baselineValues.slice(0, numberOfMonths),
+    ...selectedValues.slice(0, numberOfMonths)
+  ) * 1.15;
+
+  drawAxis(ctx, area, yMax, (v) => `${formatNumber(v / 1000, 0)}k`);
+
+  drawLegend(
+    ctx,
+    [
+      { label: "Baseline", color: "#94a3b8" },
+      { label: "Selected scenario", color: "#0f766e" }
+    ],
+    area.left,
+    22
+  );
 
   ctx.fillStyle = "#64748b";
   ctx.font = "12px Inter, system-ui, sans-serif";
   ctx.textAlign = "center";
   ctx.textBaseline = "top";
 
-  for (let i = 0; i <= 4; i += 1) {
-    const x = area.left + (area.width * i) / 4;
-    const value = (xMax * i) / 4;
-    ctx.fillText(`${formatNumber(value / 1000000, 1)}m USD`, x, area.bottom + 24);
+  const groupWidth = area.width / numberOfMonths;
+  const barGap = Math.max(2, groupWidth * 0.08);
+  const barWidth = Math.max(3, (groupWidth - barGap - 4) / 2);
+
+  const hitAreas = [];
+
+  for (let index = 0; index < numberOfMonths; index += 1) {
+    const monthNumber = 73 + index;
+    const monthLabel = `M${monthNumber}`;
+
+    const baseline = baselineValues[index] || 0;
+    const selected = selectedValues[index] || 0;
+    const averted = Math.max(baseline - selected, 0);
+    const reductionPct = baseline > 0 ? (averted / baseline) * 100 : 0;
+
+    const groupX = area.left + index * groupWidth;
+    const baselineX = groupX + 2;
+    const selectedX = baselineX + barWidth + barGap;
+
+    const baselineHeight = (baseline / yMax) * area.height;
+    const selectedHeight = (selected / yMax) * area.height;
+
+    const baselineY = area.bottom - baselineHeight;
+    const selectedY = area.bottom - selectedHeight;
+
+    ctx.fillStyle = "#94a3b8";
+    ctx.fillRect(baselineX, baselineY, barWidth, baselineHeight);
+
+    ctx.fillStyle = "#0f766e";
+    ctx.fillRect(selectedX, selectedY, barWidth, selectedHeight);
+
+    if (index % 3 === 0 || index === numberOfMonths - 1) {
+      ctx.fillStyle = "#64748b";
+      ctx.fillText(monthLabel, groupX + groupWidth / 2, area.bottom + 18);
+    }
+
+    hitAreas.push({
+      x: groupX,
+      y: area.top,
+      w: groupWidth,
+      h: area.height,
+      monthLabel,
+      baseline,
+      selected,
+      averted,
+      reductionPct
+    });
   }
 
-  data.forEach((d, index) => {
-    const x = area.left + (d.totalCost / xMax) * area.width;
-    const y = area.bottom - (d.casesAverted / yMax) * area.height;
+  ctx.fillStyle = "#64748b";
+  ctx.font = "12px Inter, system-ui, sans-serif";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "top";
+  ctx.fillText("Projection months", area.left + area.width / 2, height - 28);
 
-    ctx.beginPath();
-    ctx.arc(x, y, index === data.length - 1 ? 7 : 5, 0, Math.PI * 2);
+  canvas._monthlyBarHitAreas = hitAreas;
 
-    ctx.fillStyle = index === data.length - 1 ? "#dc2626" : "#0f766e";
-    ctx.fill();
-
-    ctx.fillStyle = "#334155";
-    ctx.font = "11px Inter, system-ui, sans-serif";
-    ctx.textAlign = "left";
-    ctx.textBaseline = "middle";
-    ctx.fillText(d.shortLabel || d.label, x + 9, y);
-  });
+  if (!canvas.dataset.monthlyBarEventsAttached) {
+    canvas.addEventListener("mousemove", handleMonthlyBarHover);
+    canvas.addEventListener("mouseleave", hideMonthlyBarTooltip);
+    canvas.dataset.monthlyBarEventsAttached = "true";
+  }
 }
 
 function updateKpis(result) {
@@ -640,18 +1413,11 @@ function renderAll() {
   updateKpis(currentResult);
   updatePolicyInsight(currentResult);
 
-  drawLineChart(els.incidenceChart, [
-    {
-      label: "Baseline",
-      color: "#94a3b8",
-      values: baselineResult.projectedMonthly
-    },
-    {
-      label: "Selected scenario",
-      color: "#0f766e",
-      values: currentResult.projectedMonthly
-    }
-  ]);
+  drawMonthlyIncidenceBarChart(
+    els.incidenceChart,
+    baselineResult,
+    currentResult
+  );
 
   const scenarioBars = [...predefinedResults, currentResult].map((d, index) => ({
     ...d,
@@ -787,5 +1553,20 @@ function init() {
 
   renderAll();
 }
+document.addEventListener("DOMContentLoaded", function () {
+  const stateSelect = document.getElementById("state");
 
+  function updatePageTitle() {
+    const selectedState = stateSelect.value;
+
+    document.title =
+      `${selectedState} Malaria Intervention Policy Dashboard`;
+  }
+
+  // Set the title when the page loads
+  updatePageTitle();
+
+  // Change the browser-tab title when another state is selected
+  stateSelect.addEventListener("change", updatePageTitle);
+});
 init();
